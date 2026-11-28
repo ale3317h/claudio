@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'sonora-shell-v2';
+const SHELL_CACHE = 'sonora-shell-v3';
 const IMG_CACHE = 'sonora-img-v1';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg'];
 

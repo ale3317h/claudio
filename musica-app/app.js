@@ -33,6 +33,8 @@ const ICON = {
   history: I('M13 3a9 9 0 0 0-9 9H1l3.9 3.9L9 12H6a7 7 0 1 1 2 4.9l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8H12z'),
   album: I('M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 14.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9zm0-5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z'),
   moon: I('M12.3 2a10 10 0 1 0 9.6 12.8A8 8 0 0 1 12.3 2z'),
+  bolt: I('M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-1 15v-4H8l5-8v4h3l-5 8z'),
+  gear: I('M19.1 12.9a7 7 0 0 0 0-1.8l2-1.6-2-3.4-2.3 1a7 7 0 0 0-1.6-.9L14.9 4h-3.8l-.3 2.2a7 7 0 0 0-1.6.9l-2.3-1-2 3.4 2 1.6a7 7 0 0 0 0 1.8l-2 1.6 2 3.4 2.3-1c.5.4 1 .7 1.6.9l.3 2.2h3.8l.3-2.2c.6-.2 1.1-.5 1.6-.9l2.3 1 2-3.4-2-1.6zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z'),
   cloudOff: I('M19.4 10A7.5 7.5 0 0 0 12 4c-1.5 0-2.9.4-4 1.2l1.5 1.5A5.5 5.5 0 0 1 17.5 11v.5H19a3 3 0 0 1 1.4 5.7l1.4 1.4A5 5 0 0 0 19.4 10zM3 5.3L5.8 8A6 6 0 0 0 6 20h11.7l2 2 1.3-1.3L4.3 4 3 5.3zM7.7 10l8 8H6a4 4 0 0 1 0-8h1.7z'),
 };
 const PH = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#262626"/><path d="M42 30v32a8 8 0 1 0 4 7V42h16v-12z" fill="#5a5a5a"/></svg>');
@@ -69,24 +71,78 @@ const slim = t => ({ id: t.id, title: t.title, artist: t.artist, cover: t.cover 
 const db = (() => {
   let p;
   const open = () => p ||= new Promise((res, rej) => {
-    const r = indexedDB.open('sonora', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('tracks', { keyPath: 'id' });
+    const r = indexedDB.open('sonora', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains('tracks')) d.createObjectStore('tracks', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('cache')) d.createObjectStore('cache', { keyPath: 'id' });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
-  const run = async (mode, fn) => {
+  const run = async (name, mode, fn) => {
     const d = await open();
     return new Promise((res, rej) => {
-      const tx = d.transaction('tracks', mode); const req = fn(tx.objectStore('tracks'));
+      const tx = d.transaction(name, mode); const req = fn(tx.objectStore(name));
       tx.oncomplete = () => res(req?.result); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
     });
   };
-  return {
-    all: () => run('readonly', s => s.getAll()),
-    get: id => run('readonly', s => s.get(id)),
-    put: rec => run('readwrite', s => s.put(rec)),
-    del: id => run('readwrite', s => s.delete(id)),
-  };
+  const api = name => ({
+    all: () => run(name, 'readonly', s => s.getAll()),
+    get: id => run(name, 'readonly', s => s.get(id)),
+    put: rec => run(name, 'readwrite', s => s.put(rec)),
+    del: id => run(name, 'readwrite', s => s.delete(id)),
+    clear: () => run(name, 'readwrite', s => s.clear()),
+  });
+  return { ...api('tracks'), cache: api('cache') };
 })();
+/* caché automática: lo que escuchás queda guardado sin descargarlo (como en las apps grandes) */
+let CA = new Map();
+const settings = Object.assign({ autoCache: true, cacheMB: 500, wifiOnly: false }, store.get('sonora.settings', {}));
+const saveSettings = () => store.set('sonora.settings', settings);
+const isCached = id => CA.has(id);
+const isOffline = id => DL.has(id) || CA.has(id);
+async function loadCache() {
+  try { CA = new Map((await db.cache.all()).map(({ blob, ...t }) => [t.id, { ...t, size: blob?.size || 0 }])); } catch { CA = new Map(); }
+}
+const cacheSize = () => [...CA.values()].reduce((a, t) => a + (t.size || 0), 0);
+const caching = new Set();
+function canAutoCache() {
+  if (!settings.autoCache || !navigator.onLine) return false;
+  const c = navigator.connection;
+  if (c?.saveData) return false;
+  if (settings.wifiOnly && c?.type && c.type !== 'wifi' && c.type !== 'ethernet') return false;
+  return true;
+}
+async function cacheTrack(t) {
+  if (!t?.url || t.pending || isOffline(t.id) || caching.has(t.id) || !canAutoCache()) return;
+  caching.add(t.id);
+  try {
+    const r = await fetch(t.url); if (!r.ok) throw 0;
+    const blob = await r.blob();
+    if (blob.size < 20000 || isDl(t.id)) return;
+    const rec = { ...slim(t), lastPlayed: Date.now() }; delete rec.pending;
+    await db.cache.put({ ...rec, blob });
+    CA.set(rec.id, { ...rec, size: blob.size });
+    await trimCache();
+    paintDl(t.id);
+  } catch {} finally { caching.delete(t.id); }
+}
+async function trimCache() {
+  const max = settings.cacheMB * 1e6;
+  let total = cacheSize();
+  if (total <= max) return;
+  const old = [...CA.values()].sort((a, b) => a.lastPlayed - b.lastPlayed);
+  for (const t of old) {
+    if (total <= max * 0.9) break;
+    if (cur()?.id === t.id) continue;
+    try { await db.cache.del(t.id); } catch {}
+    CA.delete(t.id); total -= t.size || 0;
+  }
+}
+async function clearCache() {
+  try { await db.cache.clear(); } catch {}
+  CA = new Map();
+}
 /* índice en memoria de lo descargado (sin blobs) para pintar rápido */
 let DL = new Map();
 async function loadDownloads() {
@@ -148,7 +204,7 @@ function similarity(a, b) {
 async function resolveTrack(item) {
   // 1) entre lo descargado / archivos propios
   let best = null, score = 0;
-  for (const t of DL.values()) {
+  for (const t of [...DL.values(), ...CA.values()]) {
     const s = similarity(item.title, t.title) * 0.75 + similarity(item.artist, t.artist) * 0.25;
     if (s > score) { score = s; best = t; }
   }
@@ -203,9 +259,17 @@ async function load(autoplay = true) {
   let src = t.url;
   if (isDl(t.id)) {
     try { const rec = await db.get(t.id); if (rec?.blob) { P.objUrl = URL.createObjectURL(rec.blob); src = P.objUrl; } } catch {}
+  } else if (isCached(t.id)) {
+    try {
+      const rec = await db.cache.get(t.id);
+      if (rec?.blob) {
+        P.objUrl = URL.createObjectURL(rec.blob); src = P.objUrl;
+        rec.lastPlayed = Date.now(); db.cache.put(rec).catch(() => {}); CA.get(t.id).lastPlayed = rec.lastPlayed;
+      }
+    } catch {}
   }
   if (tk !== loadToken) return;
-  if (!src || (!P.objUrl && !navigator.onLine)) { P.loading = false; toast('Sin conexión: ese tema no está descargado'); return skipForward(); }
+  if (!src || (!P.objUrl && !navigator.onLine)) { P.loading = false; toast('Sin conexión: ese tema no está guardado'); return skipForward(); }
   audio.src = src;
   if (autoplay) audio.play().catch(() => { P.loading = false; updatePlayer(); });
   S.history = [slim(t), ...S.history.filter(h => h.id !== t.id)].slice(0, 50); save('history');
@@ -232,7 +296,7 @@ const toggle = () => { if (!cur()) return; audio.paused ? audio.play().catch(() 
 let preloader;
 function preloadNext() {
   const n = P.queue[P.index + 1];
-  if (!n || n.pending || isDl(n.id) || !n.url || !navigator.onLine || navigator.connection?.saveData) return;
+  if (!n || n.pending || isOffline(n.id) || !n.url || !navigator.onLine || navigator.connection?.saveData) return;
   preloader ||= new Audio(); preloader.preload = 'auto'; preloader.muted = true; preloader.src = n.url;
 }
 
@@ -271,6 +335,7 @@ audio.addEventListener('timeupdate', () => {
   $('#miniBar').style.transform = `scaleX(${p})`;
   if ($('#player').classList.contains('open') && !seeking) { $('#seek').value = Math.round(p * 1000); $('#seek').style.setProperty('--v', p * 100 + '%'); }
   const s = Math.floor(c);
+  if (s === 12 && !P.objUrl) cacheTrack(cur());
   if (s !== lastSec) {
     lastSec = s; $('#cur').textContent = fmt(c); $('#dur').textContent = fmt(d);
     if (d && 'setPositionState' in (navigator.mediaSession || {})) { try { navigator.mediaSession.setPositionState({ duration: d, position: Math.min(c, d), playbackRate: 1 }); } catch {} }
@@ -353,6 +418,15 @@ async function runDownload(t) {
   try {
     let track = t;
     if (t.pending) { track = await resolveTrack(t); if (!track) throw new Error('nf'); }
+    const cached = isCached(track.id) ? await db.cache.get(track.id).catch(() => null) : null;
+    if (cached?.blob) {
+      const { blob, lastPlayed, ...meta } = cached;
+      const rec = { ...meta, savedAt: Date.now() };
+      await db.put({ ...rec, blob }); DL.set(rec.id, { ...rec, size: blob.size });
+      await db.cache.del(rec.id).catch(() => {}); CA.delete(rec.id);
+      if (t.pending) { DL.set(t.id, { ...rec, size: blob.size, alias: true }); replacePending(t.id, rec); }
+      return;
+    }
     const r = await fetch(track.url, { signal: ctrl.signal });
     if (!r.ok || !r.body) throw new Error('HTTP ' + r.status);
     const total = +r.headers.get('content-length') || 0;
@@ -411,7 +485,10 @@ function paintDl(id) {
   document.querySelectorAll(`[data-dl="${CSS.escape(id)}"]`).forEach(b => {
     const row = b.closest('.row'); const t = { id, url: 'x' };
     b.outerHTML = dlBtn(t);
-    if (row) { const a = row.querySelector('.a'); if (a) a.querySelector('.dl-badge')?.remove(), isDl(id) && a.insertAdjacentHTML('afterbegin', `<span class="dl-badge">${ICON.done}</span>`); }
+    if (row) {
+      const a = row.querySelector('.a');
+      if (a) { a.querySelector('.dl-badge')?.remove(); if (isDl(id)) a.insertAdjacentHTML('afterbegin', `<span class="dl-badge">${ICON.done}</span>`); else if (isCached(id)) a.insertAdjacentHTML('afterbegin', `<span class="dl-badge cached">${ICON.bolt}</span>`); }
+    }
   });
   if (cur()?.id === id) paintPlayerDl();
 }
@@ -539,7 +616,7 @@ function rowHTML(t, i, o = {}) {
   const dl = isDl(t.id);
   return `<div class="row${cur()?.id === t.id ? ' playing' : ''}" data-id="${esc(t.id)}" data-i="${i}" role="button" tabindex="0">
     ${o.num ? `<span class="num">${i + 1}</span>` : img(t.cover)}
-    <div class="info"><div class="t">${esc(t.title)}</div><div class="a">${dl ? `<span class="dl-badge">${ICON.done}</span>` : ''}<span${t.pending ? ' class="pending"' : ''}>${esc(t.artist)}${o.sub && o.sub(t) ? ' • ' + esc(o.sub(t)) : ''}</span></div></div>
+    <div class="info"><div class="t">${esc(t.title)}</div><div class="a">${dl ? `<span class="dl-badge">${ICON.done}</span>` : isCached(t.id) ? `<span class="dl-badge cached" title="Guardado al escucharlo">${ICON.bolt}</span>` : ''}<span${t.pending ? ' class="pending"' : ''}>${esc(t.artist)}${o.sub && o.sub(t) ? ' • ' + esc(o.sub(t)) : ''}</span></div></div>
     ${o.noDl ? '' : dlBtn(t)}
     <button class="icon-btn" data-act="more" aria-label="Más opciones">${ICON.more}</button>
   </div>`;
@@ -569,7 +646,7 @@ view.addEventListener('click', e => { if (e.target.closest('[data-back]')) goBac
 /* ================= vistas ================= */
 async function renderHome() {
   const tk = ++renderTk;
-  const picks = dedupe([...S.history, ...S.likes, ...[...DL.values()].filter(t => !t.alias)]).slice(0, 20);
+  const picks = dedupe([...S.history, ...S.likes, ...[...DL.values()].filter(t => !t.alias), ...CA.values()]).filter(t => navigator.onLine || isOffline(t.id)).slice(0, 20);
   view.innerHTML = `
     <div class="chips" id="homeChips">${GENRES.map((g, i) => `<button class="chip" data-g="${i}">${esc(g.name)}</button>`).join('')}</div>
     ${picks.length ? `<section class="shelf"><div class="kicker">Empezá con un tema</div><h2>Selecciones rápidas</h2><div class="qp" id="qp">${picks.map((t, i) => rowHTML(t, i)).join('')}</div></section>` : ''}
@@ -700,11 +777,41 @@ function renderDownloads() {
     $('#dPlay').onclick = () => { P.shuffle = false; playList(list, 0, 'Descargados'); };
     $('#dShuf').onclick = () => { P.shuffle = true; playList(list, Math.floor(Math.random() * list.length), 'Descargados'); };
   }
+  renderCachedSection();
   navigator.storage?.estimate?.().then(({ usage, quota }) => {
     if (!quota || !$('#stBar')) return;
     $('#stBar').style.width = Math.min(100, usage / quota * 100) + '%';
     $('#stTxt').textContent = `Espacio disponible para la app: ${mb(Math.max(0, quota - usage))}`;
   }).catch(() => {});
+}
+
+function renderCachedSection() {
+  const list = [...CA.values()].sort((a, b) => b.lastPlayed - a.lastPlayed);
+  view.insertAdjacentHTML('beforeend', `
+    <div class="shelf-head"><h2>Guardado al escuchar</h2><button class="more" id="cSet">Ajustes</button></div>
+    <div class="sub" style="margin:-6px 0 10px">${settings.autoCache ? `Lo que escuchás se guarda solo y suena sin conexión. ${list.length} temas · ${mb(cacheSize())} de ${settings.cacheMB >= 1000 ? settings.cacheMB / 1000 + ' GB' : settings.cacheMB + ' MB'}. Los más viejos se borran solos.` : 'Desactivado. Activalo en Ajustes para que lo que escuchás quede guardado sin descargarlo.'}</div>
+    ${list.length ? `<div class="list" id="cl">${list.map((t, i) => rowHTML(t, i)).join('')}</div>` : settings.autoCache ? '<div class="sub" style="margin-bottom:10px">Escuchá cualquier tema unos segundos y aparece acá.</div>' : ''}`);
+  $('#cSet').onclick = settingsSheet;
+  if (list.length) bindTrackList($('#cl'), list, 'Guardado al escuchar');
+}
+function settingsSheet() {
+  const opt = (m, label, on) => `<button class="menu-item" data-m="${m}">${label}${on ? '<span class="r">✓</span>' : ''}</button>`;
+  openSheet(`<div class="sheet-title"><h3>Ajustes</h3></div>
+    <div class="kicker" style="margin-top:4px">Guardar lo que escucho</div>
+    ${opt('auto', `${ICON.bolt}Guardar automáticamente al escuchar`, settings.autoCache)}
+    ${opt('wifi', `${I('M1 9l2 2a12.7 12.7 0 0 1 18 0l2-2A15.5 15.5 0 0 0 1 9zm8 8l3 3 3-3a4.2 4.2 0 0 0-6 0zm-4-4l2 2a7 7 0 0 1 10 0l2-2a9.9 9.9 0 0 0-14 0z')}Solo con Wi-Fi`, settings.wifiOnly)}
+    <div class="kicker">Espacio máximo</div>
+    ${[250, 500, 1000, 2000].map(v => opt('mb' + v, `${ICON.dl}${v >= 1000 ? v / 1000 + ' GB' : v + ' MB'}`, settings.cacheMB === v)).join('')}
+    <button class="menu-item danger" data-m="clear">${ICON.trash}Borrar lo guardado automáticamente (${mb(cacheSize())})</button>
+    <p class="help">Lo guardado automáticamente se borra solo cuando se llena el espacio (primero lo que hace más tiempo no escuchás). Lo que descargás con ⬇ no se borra nunca.</p>`, m => {
+    if (m === 'auto') settings.autoCache = !settings.autoCache;
+    if (m === 'wifi') settings.wifiOnly = !settings.wifiOnly;
+    if (m.startsWith('mb')) { settings.cacheMB = +m.slice(2); trimCache(); }
+    saveSettings();
+    if (m === 'clear') { clearCache().then(() => { toast('Listo, se liberó el espacio'); if (tab === 'downloads' && !viewStack.length) renderDownloads(); }); return; }
+    if (tab === 'downloads' && !viewStack.length) setTimeout(renderDownloads, 0);
+    toast('Ajustes guardados');
+  });
 }
 
 function renderLibrary() {
@@ -967,6 +1074,7 @@ dragToClose($('#player'), () => goBack());
 
 /* ================= global ================= */
 document.querySelector('.bottomnav').onclick = e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
+$('#settingsBtn').onclick = settingsSheet;
 $('#searchBtn').onclick = () => { showTab('explore'); setTimeout(() => $('#q')?.focus(), 60); };
 let scT; addEventListener('scroll', () => { if (scT) return; scT = requestAnimationFrame(() => { $('#topbar').classList.toggle('scrolled', scrollY > 4); scT = 0; }); }, { passive: true });
 function netStatus() { $('#offlinePill').classList.toggle('hidden', navigator.onLine); }
@@ -985,7 +1093,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 
 (async () => {
   netStatus();
-  await loadDownloads();
+  await Promise.all([loadDownloads(), loadCache()]);
   const r = store.get('sonora.resume', null);
   if (r?.q?.length) {
     P.queue = r.q; P.index = Math.min(r.i, r.q.length - 1); P.source = r.s || '';

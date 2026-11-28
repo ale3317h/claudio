@@ -209,3 +209,5 @@ body.has-mini .toast { bottom: calc(var(--nav-h) + var(--mini-h) + var(--safe-b)
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0s !important; animation-duration: 0s !important; }
 }
+
+.row .a .dl-badge.cached { color: #9ca3af; }
