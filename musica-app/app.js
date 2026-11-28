@@ -648,11 +648,15 @@ async function renderHome() {
   const tk = ++renderTk;
   const picks = dedupe([...S.history, ...S.likes, ...[...DL.values()].filter(t => !t.alias), ...CA.values()]).filter(t => navigator.onLine || isOffline(t.id)).slice(0, 20);
   view.innerHTML = `
+    <div class="install-card hidden" id="installCard"><img src="icon-192.png" alt="" width="44" height="44"><div class="ic-text"><b>Instalá Sonora</b><span>Abrila como una app, a pantalla completa y sin conexión</span></div><button class="btn" id="icGo">Instalar</button><button class="icon-btn" id="icX" aria-label="Cerrar">${ICON.close}</button></div>
     <div class="chips" id="homeChips">${GENRES.map((g, i) => `<button class="chip" data-g="${i}">${esc(g.name)}</button>`).join('')}</div>
     ${picks.length ? `<section class="shelf"><div class="kicker">Empezá con un tema</div><h2>Selecciones rápidas</h2><div class="qp" id="qp">${picks.map((t, i) => rowHTML(t, i)).join('')}</div></section>` : ''}
     ${S.history.length ? `<section class="shelf"><h2>Volver a escuchar</h2><div class="shelf-row" id="histRow">${S.history.slice(0, 12).map(cardHTML).join('')}</div></section>` : ''}
     ${S.playlists.length ? `<section class="shelf"><h2>Tus playlists</h2><div class="shelf-row" id="plRow">${S.playlists.slice(0, 10).map((p, i) => `<button class="card" data-i="${i}">${plCover(p) ? img(plCover(p)) : plArt('art')}<div class="t">${esc(p.name)}</div><div class="a">${p.items.length} temas</div></button>`).join('')}</div></section>` : ''}
     <div id="shelves">${[0, 1].map(() => `<h2><span class="sk" style="display:inline-block;width:160px;height:20px"></span></h2>${skCards(3)}`).join('')}</div>`;
+  paintInstall();
+  $('#icGo').onclick = installApp;
+  $('#icX').onclick = () => { store.set('sonora.hideInstall', true); paintInstall(); };
   $('#homeChips').onclick = e => { const c = e.target.closest('.chip'); if (c) openSub(() => renderGenre(GENRES[+c.dataset.g])); };
   if ($('#qp')) bindTrackList($('#qp'), picks, 'Selecciones rápidas');
   if ($('#histRow')) $('#histRow').onclick = e => { const c = e.target.closest('.card'); if (c) playList(S.history, +c.dataset.i, 'Historial'); };
@@ -803,7 +807,12 @@ function settingsSheet() {
     <div class="kicker">Espacio máximo</div>
     ${[250, 500, 1000, 2000].map(v => opt('mb' + v, `${ICON.dl}${v >= 1000 ? v / 1000 + ' GB' : v + ' MB'}`, settings.cacheMB === v)).join('')}
     <button class="menu-item danger" data-m="clear">${ICON.trash}Borrar lo guardado automáticamente (${mb(cacheSize())})</button>
+    <div class="kicker">App</div>
+    ${canInstall() ? `<button class="menu-item" data-m="install">${ICON.phone}Instalar en el celular</button>` : ''}
+    <button class="menu-item" data-m="update">${I('M21 10.1h-6.8l2.7-2.8a7 7 0 0 0-9.8 0 6.8 6.8 0 0 0 0 9.7 7 7 0 0 0 9.8 0c.9-.9 1.4-1.9 1.9-3.1h2c-.4 1.6-1.2 3.1-2.5 4.5a9 9 0 0 1-12.6 0 8.7 8.7 0 0 1 0-12.5 9 9 0 0 1 12.6 0L21 3v7.1z')}Buscar actualizaciones<span class="r sub">${APP.version ? 'v' + esc(APP.version) : ''}</span></button>
     <p class="help">Lo guardado automáticamente se borra solo cuando se llena el espacio (primero lo que hace más tiempo no escuchás). Lo que descargás con ⬇ no se borra nunca.</p>`, m => {
+    if (m === 'install') { setTimeout(installApp, 280); return; }
+    if (m === 'update') { checkUpdates(true); return; }
     if (m === 'auto') settings.autoCache = !settings.autoCache;
     if (m === 'wifi') settings.wifiOnly = !settings.wifiOnly;
     if (m.startsWith('mb')) { settings.cacheMB = +m.slice(2); trimCache(); }
@@ -1072,6 +1081,77 @@ dragToClose($('#player'), () => goBack());
   });
 })();
 
+/* ================= instalar y actualizar ================= */
+const APP = { version: '', reg: null, waiting: null, installEvt: null };
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canInstall = () => !isStandalone() && (APP.installEvt || isIOS());
+
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); APP.installEvt = e; paintInstall(); });
+addEventListener('appinstalled', () => { APP.installEvt = null; paintInstall(); toast('¡Sonora quedó instalada! Buscala entre tus apps'); });
+
+function paintInstall() {
+  $('#installBtn').classList.toggle('hidden', !canInstall());
+  const card = $('#installCard');
+  if (card) card.classList.toggle('hidden', !canInstall() || store.get('sonora.hideInstall', false));
+}
+async function installApp() {
+  if (APP.installEvt) {
+    APP.installEvt.prompt();
+    const { outcome } = await APP.installEvt.userChoice.catch(() => ({}));
+    if (outcome === 'accepted') APP.installEvt = null;
+    paintInstall(); return;
+  }
+  openSheet(`<div class="sheet-title"><img class="art" src="icon-192.png" alt=""><div><h3>Instalar Sonora</h3><div class="sub">Queda como una app más en tu celular</div></div></div>
+    ${isIOS() ? `<ol class="steps">
+      <li>Abrí esta página en <b>Safari</b>.</li>
+      <li>Tocá el botón <b>Compartir</b> <span class="kbd">⬆︎</span> (abajo en el iPhone, arriba en el iPad).</li>
+      <li>Elegí <b>Agregar a inicio</b> y después <b>Agregar</b>.</li></ol>`
+    : `<ol class="steps">
+      <li>Abrí esta página en <b>Chrome</b>.</li>
+      <li>Tocá el menú <span class="kbd">⋮</span> arriba a la derecha.</li>
+      <li>Elegí <b>Instalar app</b> o <b>Agregar a la pantalla principal</b>.</li></ol>`}
+    <div class="btn-row"><button class="btn" data-m="ok">Entendido</button></div>`, () => {});
+}
+
+function showUpdateBar() {
+  $('#updateBar').classList.remove('hidden');
+}
+function watchWorker(w) {
+  w.addEventListener('statechange', () => {
+    if (w.state === 'installed' && navigator.serviceWorker.controller) { APP.waiting = w; showUpdateBar(); }
+  });
+}
+async function checkUpdates(manual = false) {
+  if (!APP.reg) { if (manual) toast('Las actualizaciones funcionan con la app publicada (https)'); return; }
+  try { await APP.reg.update(); } catch { if (manual) toast('No se pudo buscar: revisá tu conexión'); return; }
+  if (APP.reg.waiting && navigator.serviceWorker.controller) { APP.waiting = APP.reg.waiting; showUpdateBar(); if (manual) toast('¡Hay una versión nueva!'); }
+  else if (manual) setTimeout(() => { if (!APP.waiting) toast(`Tenés la última versión${APP.version ? ' (' + APP.version + ')' : ''}`); }, 1500);
+}
+function applyUpdate() {
+  if (cur()) store.set('sonora.resume', { q: P.queue.slice(0, 200), i: P.index, t: audio.currentTime, s: P.source });
+  $('#updateBar').innerHTML = '<span>Actualizando…</span>';
+  if (APP.waiting) APP.waiting.postMessage('skipWaiting'); else location.reload();
+}
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'version') APP.version = e.data.version; });
+  addEventListener('load', async () => {
+    try {
+      APP.reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+      (APP.reg.active || APP.reg.installing || APP.reg.waiting)?.postMessage('version');
+      if (APP.reg.waiting && hadController) { APP.waiting = APP.reg.waiting; showUpdateBar(); }
+      if (APP.reg.installing) watchWorker(APP.reg.installing);
+      APP.reg.addEventListener('updatefound', () => watchWorker(APP.reg.installing));
+      setInterval(() => checkUpdates(), 30 * 60e3);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdates(); });
+    } catch {}
+  });
+}
+$('#updateBtn').onclick = applyUpdate;
+$('#installBtn').onclick = installApp;
+
 /* ================= global ================= */
 document.querySelector('.bottomnav').onclick = e => { const b = e.target.closest('button'); if (b) showTab(b.dataset.tab); };
 $('#settingsBtn').onclick = settingsSheet;
@@ -1089,7 +1169,6 @@ document.addEventListener('keydown', e => {
 // guardar dónde quedaste para retomar
 addEventListener('pagehide', () => { if (cur()) store.set('sonora.resume', { q: P.queue.slice(0, 200), i: P.index, t: audio.currentTime, s: P.source }); });
 
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 
 (async () => {
   netStatus();

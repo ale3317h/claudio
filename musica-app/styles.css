@@ -211,3 +211,16 @@ body.has-mini .toast { bottom: calc(var(--nav-h) + var(--mini-h) + var(--safe-b)
 }
 
 .row .a .dl-badge.cached { color: #9ca3af; }
+
+/* instalar / actualizar */
+.install-pill { font-size: 13px; font-weight: 500; padding: 6px 12px; border-radius: 16px; background: var(--accent); color: #fff; }
+.install-card { display: flex; align-items: center; gap: 12px; background: linear-gradient(135deg, #2e1065, #164e63); border-radius: 12px; padding: 12px 4px 12px 12px; margin: 4px 0 14px; }
+.install-card img { border-radius: 10px; flex: none; }
+.ic-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: #ddd; }
+.ic-text b { font-size: 15px; color: #fff; }
+.install-card .btn { padding: 8px 14px; }
+.update-bar { position: fixed; left: 12px; right: 12px; top: calc(var(--safe-t) + 8px); z-index: 70; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 12px 16px; border-radius: 12px; background: #ede9fe; color: #1e1b4b; font-size: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+.update-bar button { background: #6d28d9; color: #fff; font-weight: 600; padding: 8px 14px; border-radius: 18px; }
+.steps { margin: 4px 0 8px; padding-left: 22px; line-height: 1.6; color: #ddd; font-size: 15px; }
+.steps li { margin-bottom: 8px; }
+.kbd { display: inline-block; padding: 0 7px; border-radius: 6px; background: #333; font-weight: 600; }

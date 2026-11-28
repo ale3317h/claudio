@@ -16,9 +16,18 @@ El catálogo es de Internet Archive y tiene música con licencia libre (Creative
 Cuando importás una playlist, cada tema se busca en tus descargas y en ese catálogo. Los temas de sellos comerciales normalmente no están.
 También podés agregar a **Descargados** archivos de audio que ya tengas en el celular.
 
-## Probarla / instalarla
+## Instalarla en el celular
+1. **Publicarla (una sola vez):** en GitHub, entrá al repositorio → **Settings → Pages**. En **Source** elegí *Deploy from a branch*, elegí la rama donde está la app, carpeta `/ (root)`, y tocá **Save**. Después de 1 o 2 minutos queda en `https://<usuario>.github.io/<repositorio>/musica-app/`.
+2. **Instalar:** abrí ese link en el celular.
+   - **Android (Chrome):** tocá **Instalar** (arriba a la derecha o en la tarjeta de Inicio). También podés usar ⋮ → *Instalar app*.
+   - **iPhone (Safari):** Compartir → *Agregar a inicio*. La app te muestra los pasos si tocás **Instalar**.
+
+## Actualizarla
+- **Para el que la usa:** no hay que hacer nada. Cuando hay una versión nueva, aparece arriba *"Hay una versión nueva de Sonora" → **Actualizar***. También podés buscarla en ⚙️ → *Buscar actualizaciones*. Tus descargas, playlists y Me gusta se mantienen.
+- **Para publicar una versión nueva:** cambiá el código, aumentá `VERSION` en `sw.js` (por ejemplo, `1.3.0` → `1.3.1`) y subilo a la misma rama. GitHub Pages la publica sola y los celulares ven el aviso la próxima vez que abren la app.
+
+## Probarla en la PC
 ```
 python3 -m http.server 8000
 ```
-Para instalarla en el celular hace falta HTTPS: activá **GitHub Pages** en el repositorio (Settings → Pages → rama principal).
-Después abrí el link en Chrome y tocá **Menú → Instalar app** o **Agregar a la pantalla principal**.
+Y abrí `http://localhost:8000`.

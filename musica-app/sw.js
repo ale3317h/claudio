@@ -1,14 +1,33 @@
-const SHELL_CACHE = 'sonora-shell-v3';
+/* Sonora Music — service worker.
+   Para publicar una actualización: subí los cambios y aumentá VERSION.
+   La app detecta la versión nueva y muestra "Actualizar". */
+const VERSION = '1.3.0';
+const SHELL_CACHE = 'sonora-shell-' + VERSION;
 const IMG_CACHE = 'sonora-img-v1';
-const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest', './icon.svg'];
+const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
+  './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(SHELL_CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const c = await caches.open(SHELL_CACHE);
+    await c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
+    // versiones viejas (sin aviso de actualización): pasar directo a esta
+    const legacy = (await caches.keys()).some(k => /^sonora-(v\d|shell-v\d)$/.test(k));
+    if (legacy) self.skipWaiting();
+  })());
 });
+
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys()
-    .then(ks => Promise.all(ks.filter(k => k !== SHELL_CACHE && k !== IMG_CACHE).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => k !== SHELL_CACHE && k !== IMG_CACHE).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', e => {
+  if (e.data === 'skipWaiting') self.skipWaiting();
+  if (e.data === 'version') e.source?.postMessage({ type: 'version', version: VERSION });
 });
 
 async function trimImages(max = 400) {
@@ -21,13 +40,15 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
 
-  // App: responde al instante desde caché y se actualiza en segundo plano
+  // App: siempre la versión instalada (rápida y sin conexión). Las novedades llegan con el aviso "Actualizar".
   if (url.origin === location.origin) {
-    e.respondWith(caches.open(SHELL_CACHE).then(async c => {
+    e.respondWith((async () => {
+      const c = await caches.open(SHELL_CACHE);
       const hit = await c.match(req, { ignoreSearch: true });
-      const net = fetch(req).then(r => { if (r.ok) c.put(req, r.clone()); return r; }).catch(() => hit);
-      return hit || net;
-    }));
+      if (hit) return hit;
+      try { return await fetch(req); }
+      catch { return req.mode === 'navigate' ? (await c.match('./index.html')) : new Response('', { status: 504 }); }
+    })());
     return;
   }
 

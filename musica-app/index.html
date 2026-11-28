@@ -12,7 +12,7 @@
   <title>Sonora Music</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -20,12 +20,15 @@
     <div class="brand"><img src="icon.svg" alt="" width="28" height="28"><span>Sonora</span></div>
     <div class="top-actions">
       <span class="offline-pill hidden" id="offlinePill">Sin conexión</span>
+      <button class="install-pill hidden" id="installBtn">Instalar</button>
       <button class="icon-btn" id="settingsBtn" aria-label="Ajustes"><svg viewBox="0 0 24 24"><path d="M19.1 12.9a7 7 0 0 0 0-1.8l2-1.6-2-3.4-2.3 1a7 7 0 0 0-1.6-.9L14.9 4h-3.8l-.3 2.2a7 7 0 0 0-1.6.9l-2.3-1-2 3.4 2 1.6a7 7 0 0 0 0 1.8l-2 1.6 2 3.4 2.3-1c.5.4 1 .7 1.6.9l.3 2.2h3.8l.3-2.2c.6-.2 1.1-.5 1.6-.9l2.3 1 2-3.4-2-1.6zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg></button>
       <button class="icon-btn" id="searchBtn" aria-label="Buscar"><svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg></button>
     </div>
   </header>
 
   <main id="view"></main>
+
+  <div class="update-bar hidden" id="updateBar" role="status"><span>Hay una versión nueva de Sonora</span><button id="updateBtn">Actualizar</button></div>
 
   <div class="mini hidden" id="mini">
     <div class="mini-progress"><div id="miniBar"></div></div>
